@@ -1,0 +1,725 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Explore the area — Cottages.com</title>
+
+<!-- Cottages brand font: Hind (headings + body), via the agnostic Awaze type scale -->
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Hind:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+<!-- Leaflet (free, no API key) -->
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+      integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="" />
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+        integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+
+<!-- Pre-baked nearby POIs (bake-pois.py) → instant; live Overpass fallback if absent -->
+<script src="poi-data.js"></script>
+
+<style>
+  /* ============================================================
+     Awaze Design System — Cottages Theme V2 tokens
+     (values resolved from the Cottages Theme V2 Figma library)
+     ============================================================ */
+  :root {
+    --font: "Hind", "Segoe UI", system-ui, sans-serif;
+
+    /* Brand */
+    --brand: #548235;
+    --brand-hover: #4B742F;
+    --brand-active: #3A5B25;
+    --brand-deep: #335021;
+    --on-brand: #FFFFFF;
+    --brand-tint: #E5F1DB;        /* light-green chip / hover surface */
+    --brand-tint-text: #335021;
+
+    --secondary: #506F8B;
+    --accent-amber: #FBB018;
+
+    /* Text */
+    --text-heading: #1A1A1A;
+    --text-body: #333333;
+    --text-mid: #666666;
+    --link: #384D61;
+
+    /* Surfaces */
+    --surface: #FFFFFF;
+    --bg-page: #F5F5F5;
+    --bg-sunken: #ECEFEA;         /* faint green-grey for map fallback */
+
+    /* Lines */
+    --divider: #E5E5E5;
+    --border: #CCCCCC;
+
+    /* Elevation — Bottom set, sourced from Awaze DS node 5049:61953
+       Format: ambient (small) first, main drop second — canonical DS order */
+    --elev-1:  0 .1px .3px rgba(0,0,0,.10), 0 1px   2px  rgba(0,0,0,.20);
+    --elev-2:  0 .3px .5px rgba(0,0,0,.10), 0 2px   4px  rgba(0,0,0,.20);
+    --elev-3:  0 .4px .8px rgba(0,0,0,.10), 0 3px   6px  rgba(0,0,0,.20);
+    --elev-4:  0 .5px 1px  rgba(0,0,0,.10), 0 4px   8px  rgba(0,0,0,.20);
+    --elev-6:  0 .8px 1.5px rgba(0,0,0,.10),0 6px  12px  rgba(0,0,0,.20);
+    --elev-8:  0 1px  2px  rgba(0,0,0,.10), 0 8px  16px  rgba(0,0,0,.20);
+    --elev-12: 0 1.5px 3px rgba(0,0,0,.10), 0 12px 24px  rgba(0,0,0,.20);
+    --elev-16: 0 2px  4px  rgba(0,0,0,.10), 0 16px 32px  rgba(0,0,0,.20);
+    --elev-24: 0 3px  6px  rgba(0,0,0,.10), 0 24px 48px  rgba(0,0,0,.20);
+
+    /* Radius */
+    --r-control: 8px;
+    --r-surface: 12px;
+    --r-pill: 999px;
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    font-family: var(--font);
+    color: var(--text-body);
+    background: #e7eae4;
+    -webkit-font-smoothing: antialiased;
+    padding: 40px 16px;
+    display: flex;
+    justify-content: center;
+  }
+
+  /* ============================================================
+     Explore the area module
+     ============================================================ */
+  .explore {
+    background: var(--surface);
+    border-radius: var(--r-surface);
+    box-shadow: var(--elev-2);
+    background: var(--bg-page);
+    padding: 24px;
+    width: 100%;
+    max-width: 680px;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+  }
+
+  .explore__head { display: flex; flex-direction: column; gap: 6px; }
+  .explore__title { display: flex; align-items: center; gap: 10px; }
+  .explore__title svg { flex: none; color: var(--brand); }
+  .explore__title h2 {
+    margin: 0;
+    font-family: var(--font);
+    font-weight: 600;
+    font-size: 24px;          /* Heading 200 */
+    line-height: 1.2;
+    color: var(--text-heading);
+  }
+  .explore__sub {
+    margin: 0;
+    font-size: 14px;          /* Text 200 */
+    line-height: 20px;
+    color: var(--text-mid);
+  }
+  .explore__sub b { color: var(--text-body); font-weight: 600; }
+
+  /* ---------- Map ---------- */
+  .map {
+    position: relative;
+    height: 320px;
+    border-radius: var(--r-surface);
+    overflow: hidden;
+    background: var(--bg-sunken);
+    isolation: isolate;
+    z-index: 0;
+    box-shadow: inset 0 0 0 1px rgba(0,0,0,.04);
+  }
+  .map__base { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+
+  /* Leaflet shared */
+  .leaflet-container { background: var(--bg-sunken); font-family: var(--font); }
+  .leaflet-container a { color: var(--link); }
+  .leaflet-control-zoom {
+    border: 0 !important; box-shadow: var(--elev-2) !important;
+    border-radius: var(--r-control) !important; overflow: hidden;
+  }
+  .leaflet-control-zoom a {
+    width: 34px; height: 34px; line-height: 34px;
+    background: var(--surface); color: var(--text-mid); font-size: 20px; border: 0;
+  }
+  .leaflet-control-zoom a:hover { background: var(--brand-tint); color: var(--brand); }
+  .leaflet-control-zoom a.leaflet-control-zoom-in { border-bottom: 1px solid var(--divider); }
+
+  /* Branded green pin */
+  .pin-teardrop {
+    width: 44px; height: 44px;
+    border-radius: 50% 50% 0 50%;
+    transform: rotate(45deg);
+    background: linear-gradient(135deg, var(--brand-active) 0%, var(--brand) 100%);
+    border: 3px solid #fff;
+    box-shadow: var(--elev-3);
+    display: grid; place-items: center;
+  }
+  .pin-teardrop svg { transform: rotate(-45deg); width: 20px; height: 20px; }
+  .leaflet-tooltip.pin-tooltip {
+    background: #fff; color: var(--text-heading); font-family: var(--font);
+    font-size: 14px; font-weight: 600; padding: 6px 12px;
+    border: 0; border-radius: var(--r-control); box-shadow: var(--elev-4);
+    white-space: nowrap;
+  }
+  .leaflet-tooltip.pin-tooltip.leaflet-tooltip-top::before { border-top-color: #fff; }
+  .poi-popup b { font-family: var(--font); color: var(--text-heading); font-size: 14px; }
+  .poi-popup .poi-row { font-size: 12.5px; color: var(--text-mid); margin: 3px 0; }
+  .poi-popup .poi-row a { color: var(--link); }
+
+  /* ---------- Category tiles ---------- */
+  .cats {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .cat {
+    appearance: none; text-align: left; font-family: var(--font);
+    background: var(--surface);
+    border: 1px solid var(--divider);
+    border-radius: var(--r-surface);
+    padding: 16px;
+    display: flex; align-items: center; gap: 12px;
+    cursor: pointer;
+    transition: border-color .15s ease, box-shadow .15s ease, transform .15s ease, background .15s ease;
+  }
+  .cat:hover {
+    transform: translateY(-2px);
+    box-shadow: var(--elev-1);
+    /* border-color: var(--brand); */
+    background: linear-gradient(0deg, var(--brand-tint), var(--brand-tint)) padding-box,
+                var(--surface);
+    background-blend-mode: normal;
+    background: color-mix(in srgb, var(--brand-tint) 35%, var(--surface));
+  }
+  .cat:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+  .cat__icon {
+    flex: none; width: 44px; height: 44px;
+    border-radius: var(--r-control);
+    background: var(--brand-tint);
+    display: grid; place-items: center;
+    font-size: 22px;
+  }
+  .cat__body { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 1px; }
+  .cat__label { font-size: 16px; font-weight: 600; color: var(--text-heading); }
+  .cat__blurb { font-size: 13px; color: var(--text-mid); line-height: 1.3; }
+  .cat__arrow {
+    flex: none; color: var(--brand);
+    opacity: 0; transform: translateX(-4px);
+    transition: opacity .15s ease, transform .15s ease;
+  }
+  .cat:hover .cat__arrow, .cat:focus-visible .cat__arrow { opacity: 0; transform: translateX(0); }
+
+  /* ---------- Chips (Awaze DS Chip — pill) ---------- */
+  .chip {
+    display: inline-flex; align-items: center; gap: 4px;
+    border-radius: var(--r-pill);
+    padding: 2px 10px;
+    font-size: 12px; font-weight: 500; line-height: 18px;
+    white-space: nowrap;
+  }
+  .chip--tint { background: var(--brand-tint); color: var(--brand-tint-text); }
+  .chip--neutral { background: var(--bg-page); color: var(--text-mid); }
+
+  /* ============================================================
+     Drawer (composed from DS Modal + Bottom Sheet patterns)
+       desktop → right side panel · mobile → bottom sheet
+     ============================================================ */
+  .drawer { position: fixed; inset: 0; z-index: 2000; pointer-events: none; }
+  .drawer__scrim {
+    position: absolute; inset: 0;
+    background: rgba(0,0,0,.6);                 /* DS Drawer scrim: black 60% */
+    opacity: 0; transition: opacity .4s cubic-bezier(.4,0,.2,1);
+  }
+  .drawer.open { pointer-events: auto; }
+  .drawer.open .drawer__scrim { opacity: 1; }
+
+  /* DS Drawer · Direction=Right · full viewport height · 600px (desktop) */
+  .drawer__panel {
+    position: absolute; top: 0; right: 0; height: 100%;
+    width: min(600px, 96vw);
+    background: var(--surface);
+    border-radius: var(--r-control) 0 0 var(--r-control);   /* 8px on the leading edge */
+    box-shadow: var(--elev-8);
+    display: flex; flex-direction: column;
+    transform: translateX(100%);
+    transition: transform .4s cubic-bezier(.4,0,.2,1);
+    overflow: hidden;
+  }
+  .drawer.open .drawer__panel { transform: translateX(0); }
+
+  .drawer__header {
+    display: flex; align-items: center; gap: 12px;
+    padding: 24px 24px 16px;
+    border-bottom: 1px solid var(--divider);
+  }
+  .drawer__icon {
+    flex: none; width: 44px; height: 44px;
+    border-radius: var(--r-control);
+    background: var(--brand-tint);
+    display: grid; place-items: center; font-size: 22px;
+  }
+  .drawer__titles { flex: 1; min-width: 0; }
+  .drawer__title {
+    margin: 0; font-family: var(--font); font-weight: 600;
+    font-size: 24px; line-height: 28px; color: var(--text-heading);   /* Heading 200 */
+  }
+  .drawer__sub { margin: 2px 0 0; font-size: 14px; color: var(--text-mid); }
+  /* DS Drawer close: X icon only, 20px glyph in a 44×44 hit area, no chrome */
+  .drawer__close {
+    flex: none; width: 44px; height: 44px;
+    border: 0; background: transparent;
+    color: var(--text-mid); font-size: 20px; line-height: 1; cursor: pointer;
+    display: grid; place-items: center;
+    border-radius: var(--r-control);
+    transition: background .15s ease, color .15s ease;
+  }
+  .drawer__close:hover { background: var(--brand-tint); color: var(--brand); }
+  .drawer__close:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+
+  .drawer__mapwrap { position: relative; flex: 0 0 280px; }
+  #frame-map { position: absolute; inset: 0; }
+
+  .drawer__list {
+    flex: 1; min-height: 0; overflow-y: auto;
+    padding: 16px;
+    display: flex; flex-direction: column; gap: 10px;
+    background: var(--bg-page);
+  }
+  .drawer__list::-webkit-scrollbar { width: 10px; }
+  .drawer__list::-webkit-scrollbar-thumb { background: #d5d5d5; border-radius: 999px; border: 3px solid var(--bg-page); }
+
+  .results__empty { color: var(--text-mid); font-size: 14px; text-align: center; padding: 28px 16px; }
+
+  .poi-card {
+    text-align: left; font-family: var(--font);
+    background: var(--surface);
+    border: 1px solid var(--divider);
+    border-radius: var(--r-surface);
+    padding: 12px 14px;
+    cursor: pointer;
+    display: flex; flex-direction: column; gap: 4px;
+    transition: border-color .15s ease, box-shadow .15s ease;
+  }
+  .poi-card:hover { box-shadow: var(--elev-1); }
+  .poi-card:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+  .poi-card.active { border-color: var(--brand); box-shadow: 0 0 0 1px var(--brand); }
+  .poi-card__top { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+  .poi-card__name { font-weight: 600; font-size: 15px; color: var(--text-heading); }
+  .poi-card__meta { font-size: 12.5px; color: var(--text-mid); text-transform: capitalize; }
+  .poi-card__row { font-size: 12.5px; color: var(--text-mid); }
+  .poi-card__links { margin-top: 2px; }
+  .poi-card__links a { font-size: 12.5px; font-weight: 600; color: var(--link); }
+  .poi-card__links a:hover { text-decoration: underline; }
+
+  .drawer__foot {
+    display: flex; align-items: center; gap: 8px;
+    padding: 14px 24px;
+    border-top: 1px solid var(--divider);
+    font-size: 12px; color: var(--text-mid);
+    background: var(--surface);
+  }
+  .drawer__foot .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--brand); flex: none; }
+
+  /* Loading / empty overlay on the drawer map */
+  .mapstatus {
+    position: absolute; inset: 0; z-index: 1000;
+    display: none; align-items: center; justify-content: center;
+    background: rgba(245,245,245,.78);
+    font-size: 14px; color: var(--text-mid); text-align: center; padding: 24px;
+  }
+  .mapstatus.show { display: flex; }
+  .mapstatus__inner { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+  .spinner {
+    width: 28px; height: 28px; border-radius: 50%;
+    border: 3px solid rgba(84,130,53,.25); border-top-color: var(--brand);
+    animation: spin .8s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* ---------- Mobile: bottom sheet ---------- */
+  @media (max-width: 760px) {
+    .explore { padding: 16px; }
+    .cats { grid-template-columns: 1fr; }
+
+    /* DS Drawer · Direction=Bottom · 100% width · max-height 90vh · top corners 8px */
+    .drawer__panel {
+      top: auto; left: 0; right: 0; bottom: 0;
+      width: auto; height: auto; max-height: 90vh;
+      border-radius: var(--r-control) var(--r-control) 0 0;
+      transform: translateY(100%);
+    }
+    .drawer.open .drawer__panel { transform: translateY(0); }
+    .drawer__mapwrap { flex-basis: 240px; }
+  }
+
+  /* ---------- Reduced motion ---------- */
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: .001ms !important; animation-iteration-count: 1 !important;
+      transition-duration: .001ms !important;
+    }
+  }
+</style>
+</head>
+<body>
+
+  <!-- ============================================================
+       EXPLORE THE AREA  (Cottages.com theme)
+       ============================================================ -->
+  <section class="explore" aria-labelledby="explore-title">
+
+    <div class="explore__head">
+      <div class="explore__title">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 21s-7-5.6-7-11a7 7 0 0 1 14 0c0 5.4-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/>
+        </svg>
+        <h2 id="explore-title">Explore the area</h2>
+      </div>
+      <p class="explore__sub">
+        <span id="prop-area">Edale, Peak District</span> ·
+        <span id="prop-code">EDL-PD104</span>
+      </p>
+    </div>
+
+    <!-- Base map: Google Maps embed — native pin locked to property coordinates -->
+    <div class="map">
+      <iframe class="map__base" src="https://www.google.com/maps?q=53.3661,-1.8166&z=15&output=embed" loading="lazy" allowfullscreen referrerpolicy="no-referrer-when-downgrade" title="Property location map"></iframe>
+    </div>
+
+    <!-- Category tiles -->
+    <div class="cats" id="cats"><!-- injected by JS --></div>
+  </section>
+
+
+  <!-- ============================================================
+       NEARBY DRAWER  (right panel on desktop · bottom sheet on mobile)
+       ============================================================ -->
+  <div class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title" aria-hidden="true">
+    <div class="drawer__scrim" data-close></div>
+    <aside class="drawer__panel">
+      <header class="drawer__header">
+        <div class="drawer__icon" id="drawer-icon">🍺</div>
+        <div class="drawer__titles">
+          <h3 class="drawer__title" id="drawer-title">Bars &amp; Restaurants</h3>
+          <p class="drawer__sub" id="drawer-sub">Discover what’s nearby</p>
+        </div>
+        <button class="drawer__close" type="button" data-close aria-label="Close">✕</button>
+      </header>
+
+      <div class="drawer__mapwrap">
+        <div id="frame-map"></div>
+        <div id="frame-status" class="mapstatus" aria-live="polite"></div>
+      </div>
+
+      <div class="drawer__list" id="frame-list" aria-label="Nearby places"></div>
+
+      <footer class="drawer__foot">
+        <span class="dot"></span>
+        <span id="frame-foot">Results from OpenStreetMap</span>
+      </footer>
+    </aside>
+  </div>
+
+<script>
+  /* ============================================================
+     CONFIG — swap per property (drives the whole module)
+     ============================================================ */
+  const PROPERTY = {
+    name: "The Old Stable, Edale",
+    area: "Edale, Peak District",
+    code: "EDL-PD104",
+    searchAnchor: "The Old Stable, Edale, Hope Valley S33 7ZA, UK",
+    lat: 53.3661,
+    lng: -1.8166,
+    baseZoom: 15
+  };
+
+  const CATEGORIES = [
+    { id: "bars",      emoji: "🍺",  label: "Bars & Restaurants",      blurb: "Pubs, restaurants & cafés",
+      radius: 6000, fallback: "Food & drink",
+      osm: ['amenity~"^(bar|pub|restaurant|cafe|biergarten|fast_food)$"'] },
+    { id: "shops",     emoji: "🛒",  label: "Shops & Supermarkets",     blurb: "Groceries & local shops",
+      radius: 6000, fallback: "Shop",
+      osm: ['shop~"^(supermarket|convenience|general|grocery|greengrocer|bakery|butcher|deli|farm)$"'] },
+    { id: "explore",   emoji: "🥾",  label: "Activities & Attractions", blurb: "Walks, sights & things to do",
+      radius: 15000, fallback: "Attraction",
+      osm: [
+        'tourism~"^(attraction|museum|viewpoint|artwork|gallery|theme_park|zoo|picnic_site)$"',
+        'historic~"^(castle|monument|ruins|memorial|archaeological_site)$"',
+        'leisure~"^(park|nature_reserve|garden|sports_centre|golf_course|water_park)$"',
+        'natural=peak'
+      ] },
+    { id: "transport", emoji: "🚆",  label: "Public Transport",         blurb: "Stations, stops & airports",
+      radius: 25000, fallback: "Stop",
+      osm: [
+        { sel: 'railway~"^(station|halt)$"', radius: 25000 },
+        { sel: 'aeroway=aerodrome', radius: 45000 },
+        { sel: 'amenity=bus_station', radius: 15000 },
+        { sel: 'highway=bus_stop', radius: 3000 }
+      ] }
+  ];
+
+  const OVERPASS_ENDPOINT = "https://overpass-api.de/api/interpreter";
+
+  /* ---- shared green pin icon ---- */
+  const propertyIcon = L.divIcon({
+    className: "",
+    html: `<div class="pin-teardrop"><svg viewBox="0 0 24 24" fill="#fff" xmlns="http://www.w3.org/2000/svg"><path d="M12 3 3 10.2V21h6v-6h6v6h6V10.2L12 3z"/></svg></div>`,
+    iconSize: [44, 44], iconAnchor: [22, 42], tooltipAnchor: [0, -40]
+  });
+
+  /* ---- subtitle + base map ---- */
+  document.getElementById("prop-area").textContent = PROPERTY.area;
+  document.getElementById("prop-code").textContent = PROPERTY.code;
+
+
+  /* ---- category tiles ---- */
+  const catsEl = document.getElementById("cats");
+  CATEGORIES.forEach(cat => {
+    const btn = document.createElement("button");
+    btn.className = "cat";
+    btn.type = "button";
+    btn.setAttribute("aria-haspopup", "dialog");
+    btn.innerHTML = `
+      <span class="cat__icon">${cat.emoji}</span>
+      <span class="cat__body">
+        <span class="cat__label">${cat.label}</span>
+        <span class="cat__blurb">${cat.blurb}</span>
+      </span>
+      <span class="cat__arrow" aria-hidden="true">→</span>`;
+    btn.addEventListener("click", () => openDrawer(cat));
+    catsEl.appendChild(btn);
+  });
+
+  /* ============================================================
+     OpenStreetMap nearby search (baked → instant; Overpass fallback)
+     ============================================================ */
+  function buildOverpassQuery(cat) {
+    const { lat, lng } = PROPERTY;
+    const parts = cat.osm.map(o => {
+      const sel = typeof o === "string" ? o : o.sel;
+      const r = (typeof o === "object" && o.radius) ? o.radius : cat.radius;
+      return `node[${sel}](around:${r},${lat},${lng});way[${sel}](around:${r},${lat},${lng});`;
+    }).join("");
+    return `[out:json][timeout:25];(${parts});out center 90;`;
+  }
+  function poiName(tags, cat) {
+    if (tags.name) return tags.name;
+    if (tags.aeroway) return "Airport";
+    if (tags.railway) return "Railway station";
+    if (tags.highway === "bus_stop" || tags.amenity === "bus_station") return "Bus stop";
+    return cat.fallback;
+  }
+  function poiType(tags) {
+    return (tags.amenity || tags.shop || tags.tourism || tags.leisure || tags.historic ||
+            tags.railway || tags.aeroway || (tags.highway === "bus_stop" ? "bus stop" : "") || "place").replace(/_/g, " ");
+  }
+  async function loadPois(cat, signal) {
+    if (window.POI_DATA && Array.isArray(window.POI_DATA[cat.id])) {
+      return window.POI_DATA[cat.id].map(p => ({ ...p }));
+    }
+    const res = await fetch(OVERPASS_ENDPOINT, { method: "POST", body: buildOverpassQuery(cat), signal });
+    if (!res.ok) throw new Error("Overpass " + res.status);
+    const data = await res.json();
+    const seen = new Set(), pois = [];
+    (data.elements || []).forEach(el => {
+      const lat = el.type === "node" ? el.lat : (el.center && el.center.lat);
+      const lng = el.type === "node" ? el.lon : (el.center && el.center.lon);
+      if (lat == null || lng == null) return;
+      const tags = el.tags || {};
+      const name = poiName(tags, cat);
+      const key = name + "@" + lat.toFixed(4) + "," + lng.toFixed(4);
+      if (tags.name && seen.has(name)) return;
+      if (tags.name) seen.add(name);
+      if (seen.has(key)) return;
+      seen.add(key);
+      pois.push({ lat, lng, name, type: poiType(tags), tags });
+    });
+    return pois;
+  }
+
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+  }
+  function poiPopup(p) {
+    const t = p.tags || {};
+    const rows = [`<b>${esc(p.name)}</b>`];
+    const addr = [t["addr:housenumber"], t["addr:street"], t["addr:city"], t["addr:postcode"]].filter(Boolean).join(" ");
+    if (addr) rows.push(`<div class="poi-row">📍 ${esc(addr)}</div>`);
+    if (t.opening_hours) rows.push(`<div class="poi-row">🕒 ${esc(t.opening_hours)}</div>`);
+    const phone = t.phone || t["contact:phone"];
+    if (phone) rows.push(`<div class="poi-row">📞 <a href="tel:${esc(phone.replace(/\s/g,""))}">${esc(phone)}</a></div>`);
+    const web = t.website || t["contact:website"];
+    if (web) rows.push(`<div class="poi-row">🔗 <a href="${esc(web)}" target="_blank" rel="noopener">Website</a></div>`);
+    return `<div class="poi-popup">${rows.join("")}</div>`;
+  }
+
+  /* ============================================================
+     Drawer
+     ============================================================ */
+  const drawer = document.getElementById("drawer");
+  const statusEl = document.getElementById("frame-status");
+  const footEl = document.getElementById("frame-foot");
+  const listEl = document.getElementById("frame-list");
+  let lastFocused = null, drawerMap = null, resultsLayer = null, requestToken = 0;
+
+  function initDrawerMap() {
+    if (drawerMap) return;
+    drawerMap = L.map("frame-map", {
+      center: [PROPERTY.lat, PROPERTY.lng], zoom: 13, scrollWheelZoom: true, zoomControl: true
+    });
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+    }).addTo(drawerMap);
+    L.marker([PROPERTY.lat, PROPERTY.lng], { icon: propertyIcon, interactive: false })
+      .addTo(drawerMap)
+      .bindTooltip(PROPERTY.name, { permanent: true, direction: "top", className: "pin-tooltip" }).openTooltip();
+    resultsLayer = L.layerGroup().addTo(drawerMap);
+  }
+
+  function setStatus(msg, spinning) {
+    if (!msg) { statusEl.classList.remove("show"); statusEl.innerHTML = ""; return; }
+    statusEl.innerHTML = `<div class="mapstatus__inner">${spinning ? '<div class="spinner"></div>' : ''}<div>${msg}</div></div>`;
+    statusEl.classList.add("show");
+  }
+
+  function distanceMi(lat, lng) {
+    const R = 3958.8, toRad = d => d * Math.PI / 180;
+    const dLat = toRad(lat - PROPERTY.lat), dLng = toRad(lng - PROPERTY.lng);
+    const a = Math.sin(dLat/2)**2 + Math.cos(toRad(PROPERTY.lat))*Math.cos(toRad(lat))*Math.sin(dLng/2)**2;
+    return 2 * R * Math.asin(Math.sqrt(a));
+  }
+  function fmtDist(mi) { return mi < 10 ? mi.toFixed(1) + " mi" : Math.round(mi) + " mi"; }
+  function cap(s) { return s ? s.charAt(0).toUpperCase() + s.slice(1) : s; }
+
+  function activateCard(card, scroll) {
+    listEl.querySelectorAll(".poi-card.active").forEach(c => c.classList.remove("active"));
+    card.classList.add("active");
+    if (scroll) card.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  }
+
+  function poiCardEl(p, marker) {
+    const t = p.tags || {};
+    const meta = [cap(p.type)];
+    if (t.cuisine) meta.push(t.cuisine.replace(/_/g, " ").replace(/;/g, ", "));
+    const addr = [t["addr:street"], t["addr:city"], t["addr:postcode"]].filter(Boolean).join(", ");
+    const web = t.website || t["contact:website"];
+
+    const card = document.createElement("div");
+    card.className = "poi-card";
+    card.tabIndex = 0;
+    card.setAttribute("role", "button");
+    card.innerHTML = `
+      <div class="poi-card__top">
+        <span class="poi-card__name">${esc(p.name)}</span>
+        <span class="chip chip--tint">${esc(fmtDist(p.dist))}</span>
+      </div>
+      <div class="poi-card__meta">${meta.map(esc).join(" · ")}</div>
+      ${addr ? `<div class="poi-card__row">📍 ${esc(addr)}</div>` : ""}
+      ${t.opening_hours ? `<div class="poi-card__row">🕒 ${esc(t.opening_hours)}</div>` : ""}
+      ${web ? `<div class="poi-card__links"><a href="${esc(web)}" target="_blank" rel="noopener">🔗 Website</a></div>` : ""}`;
+
+    const focus = () => {
+      drawerMap.setView([p.lat, p.lng], Math.max(drawerMap.getZoom(), 14));
+      marker.openPopup();
+      activateCard(card, false);
+    };
+    card.addEventListener("click", e => { if (!e.target.closest("a")) focus(); });
+    card.addEventListener("keydown", e => {
+      if ((e.key === "Enter" || e.key === " ") && !e.target.closest("a")) { e.preventDefault(); focus(); }
+    });
+    return card;
+  }
+
+  function renderPois(pois, cat) {
+    drawerMap.invalidateSize();
+    resultsLayer.clearLayers();
+    listEl.innerHTML = "";
+
+    pois.forEach(p => { p.dist = distanceMi(p.lat, p.lng); });
+    pois.sort((a, b) => a.dist - b.dist);
+
+    if (!pois.length) {
+      listEl.innerHTML = `<div class="results__empty">No ${cat.label.toLowerCase()} found nearby.</div>`;
+      drawerMap.setView([PROPERTY.lat, PROPERTY.lng], 13);
+      footEl.textContent = "0 places from OpenStreetMap";
+      return;
+    }
+
+    const pts = [];
+    pois.forEach(p => {
+      const marker = L.circleMarker([p.lat, p.lng], {
+        radius: 7, color: "#fff", weight: 2, fillColor: "#548235", fillOpacity: 0.95
+      }).bindPopup(poiPopup(p)).bindTooltip(p.name, { direction: "top" }).addTo(resultsLayer);
+      const card = poiCardEl(p, marker);
+      marker.on("click", () => activateCard(card, true));
+      listEl.appendChild(card);
+      pts.push([p.lat, p.lng]);
+    });
+
+    drawerMap.fitBounds(L.latLngBounds(pts.concat([[PROPERTY.lat, PROPERTY.lng]])), { padding: [40, 40], maxZoom: 15 });
+    footEl.textContent = `${pois.length} place${pois.length === 1 ? "" : "s"} from OpenStreetMap`;
+  }
+
+  async function openDrawer(cat) {
+    lastFocused = document.activeElement;
+    document.getElementById("drawer-icon").textContent = cat.emoji;
+    document.getElementById("drawer-title").textContent = cat.label;
+    document.getElementById("drawer-sub").textContent = `Around ${PROPERTY.area}`;
+    footEl.textContent = "Results from OpenStreetMap";
+
+    drawer.classList.add("open");
+    drawer.setAttribute("aria-hidden", "false");
+    document.body.style.overflow = "hidden";
+    drawer.querySelector(".drawer__close").focus();
+
+    initDrawerMap();
+    requestAnimationFrame(() => drawerMap.invalidateSize());
+    if (resultsLayer) resultsLayer.clearLayers();
+    listEl.innerHTML = `<div class="results__empty">Finding nearby places…</div>`;
+
+    const token = ++requestToken;
+    const controller = new AbortController();
+    openDrawer._abort = controller;
+    setStatus("Finding nearby places…", true);
+    try {
+      const pois = await loadPois(cat, controller.signal);
+      if (token !== requestToken) return;
+      setStatus(pois.length ? "" : `No ${cat.label.toLowerCase()} found nearby.`);
+      renderPois(pois, cat);
+    } catch (e) {
+      if (token !== requestToken || e.name === "AbortError") return;
+      setStatus("Couldn’t load nearby places. Please try again.");
+    }
+  }
+
+  function closeDrawer() {
+    drawer.classList.remove("open");
+    drawer.setAttribute("aria-hidden", "true");
+    document.body.style.overflow = "";
+    requestToken++;
+    if (openDrawer._abort) openDrawer._abort.abort();
+    setStatus("");
+    if (lastFocused) lastFocused.focus();
+  }
+
+  drawer.querySelectorAll("[data-close]").forEach(el => el.addEventListener("click", closeDrawer));
+  document.addEventListener("keydown", e => {
+    if (e.key === "Escape" && drawer.classList.contains("open")) closeDrawer();
+  });
+  // Trap Tab focus within the open drawer
+  drawer.addEventListener("keydown", e => {
+    if (e.key !== "Tab") return;
+    const f = [...drawer.querySelectorAll('a[href], button:not([disabled]), input, [tabindex]:not([tabindex="-1"]), [role="button"]')]
+      .filter(el => el.offsetParent !== null);
+    if (!f.length) return;
+    const first = f[0], last = f[f.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  });
+</script>
+</body>
+</html>

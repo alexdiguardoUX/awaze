@@ -1,0 +1,6 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "explore", "runtimeExecutable": "python3", "runtimeArgs": ["/tmp/explore-preview/serve.py"], "port": 4599 }
+  ]
+}
